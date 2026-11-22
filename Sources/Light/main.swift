@@ -5,6 +5,7 @@ import Foundation
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let vpn = VPNController()
     private var statusItem: NSStatusItem!
+    private var hiding = false
     private let indicator = Indicator()
     private let health = TunnelHealth()
     private var appearanceTimer: Timer?
@@ -71,11 +72,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func updateStatus() {
-        statusItem.isVisible = vpn.state != .disconnected && vpn.state != .unavailable
-        indicator.update(button: statusItem.button, failed: vpn.state == .failed || health.failed, transitioning: vpn.state == .connecting || vpn.state == .disconnecting, visible: statusItem.isVisible)
-        statusItem.button?.toolTip = vpn.error ?? (vpn.state == .connected ? health.detail : vpn.state.description)
+        let visible = vpn.state != .disconnected && vpn.state != .unavailable
+        let failed = vpn.state == .failed || health.failed
+        setVisible(visible, fade: vpn.state == .disconnected)
+        indicator.update(button: statusItem.button, failed: failed,
+                         transitioning: vpn.state == .connecting || vpn.state == .disconnecting, visible: visible)
+        switch vpn.state {
+        case .connecting: statusItem.button?.toolTip = "VPN connecting"
+        case .disconnecting: statusItem.button?.toolTip = "VPN disconnecting"
+        default: statusItem.button?.toolTip = failed ? "VPN timeout" : "VPN"
+        }
         statusItem.button?.setAccessibilityLabel("VPN: \(vpn.state.description). \(vpn.state == .connected ? health.detail : "") Click to disconnect; right-click for settings.")
     }
+
+    private func setVisible(_ visible: Bool, fade: Bool) {
+        guard let button = statusItem.button else { return }
+        if visible || !fade || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            hiding = false
+            button.alphaValue = 1
+            statusItem.isVisible = visible
+        } else if statusItem.isVisible && !hiding {
+            hiding = true
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.18
+                button.animator().alphaValue = 0
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.hiding, self.vpn.state == .disconnected else { return }
+                    self.statusItem.isVisible = false
+                    self.hiding = false
+                    button.alphaValue = 1
+                }
+            }
+        }
+    }
+
 }
 
 @main

@@ -17,52 +17,52 @@ struct FailureTransition {
 final class Indicator {
     private(set) var useWhite = false
     private var sampling = false
-    private var animation: FailureTransition?
-    private var animationTimer: Timer?
-    private var displayedFailure = 0.0
-    private var failureTarget: Double?
+    private var failure: FailureTransition?
+    private var spinner: FailureTransition?
+    private var timer: Timer?
     private weak var button: NSStatusBarButton?
-    private var transitioning = false
+    private var spinStarted: TimeInterval = 0
 
     func update(button: NSStatusBarButton?, failed: Bool, transitioning: Bool, visible: Bool) {
         self.button = button
-        self.transitioning = transitioning
-        let target = failed ? 1.0 : 0.0
         let now = ProcessInfo.processInfo.systemUptime
-        if let animation { displayedFailure = animation.value(at: now) }
-        if !visible || failureTarget == nil || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            animationTimer?.invalidate()
-            animationTimer = nil
-            animation = nil
-            displayedFailure = target
-        } else if failureTarget != target {
-            animation = FailureTransition(from: displayedFailure, to: target, started: now)
-            animationTimer?.invalidate()
-            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.advanceAnimation() }
+        let animate = visible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        func retarget(_ old: FailureTransition?, to target: Double) -> FailureTransition {
+            if animate, let old, old.to == target { return old }
+            return FailureTransition(from: animate ? old?.value(at: now) ?? target : target,
+                                     to: target, started: now)
+        }
+        if transitioning && spinner?.to != 1 { spinStarted = now }
+        failure = retarget(failure, to: failed ? 1 : 0)
+        spinner = retarget(spinner, to: transitioning && !failed ? 1 : 0)
+        guard visible else {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
+        drawFrame()
+    }
+
+    private func drawFrame() {
+        guard let failure, let spinner, let button else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let f = reduced ? failure.to : failure.value(at: now)
+        let s = reduced ? spinner.to : spinner.value(at: now)
+        let phase = reduced ? 0 : ((now - spinStarted) / 1.6).truncatingRemainder(dividingBy: 1)
+        button.image = image(failure: f, spinner: s, phase: phase)
+        if !reduced && (f != failure.to || s != spinner.to || spinner.to == 1) {
+            if timer == nil {
+                let clock = Timer(timeInterval: 1 / 30.0, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.drawFrame() }
+                }
+                timer = clock
+                RunLoop.main.add(clock, forMode: .common)
             }
-            animationTimer = timer
-            RunLoop.main.add(timer, forMode: .common)
+        } else {
+            timer?.invalidate()
+            timer = nil
         }
-        failureTarget = target
-        redraw()
-    }
-
-    private func advanceAnimation() {
-        guard let animation else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        displayedFailure = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? animation.to : animation.value(at: now)
-        if now - animation.started >= FailureTransition.duration || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            displayedFailure = animation.to
-            animationTimer?.invalidate()
-            animationTimer = nil
-            self.animation = nil
-        }
-        redraw()
-    }
-
-    private func redraw() {
-        button?.image = image(failed: failureTarget == 1, transitioning: transitioning, failureAmount: displayedFailure)
     }
 
     func sample(near button: NSStatusBarButton?) async {
@@ -98,34 +98,28 @@ final class Indicator {
         (0.09...0.20).contains(hue) && saturation > 0.25 && brightness > 0.4
     }
 
-    func image(failed: Bool, transitioning: Bool, failureAmount: Double? = nil) -> NSImage {
+    private func image(failure: Double, spinner: Double, phase: Double) -> NSImage {
         let white = UserDefaults.standard.string(forKey: "indicatorColor") == "white" || useWhite
-        let amount = CGFloat(min(1, max(0, failureAmount ?? (failed ? 1 : 0))))
         let healthy: NSColor = white ? .white : .systemYellow
-        let color = healthy.blended(withFraction: amount, of: .systemRed) ?? .systemRed
+        let color = healthy.blended(withFraction: failure, of: .systemRed) ?? .systemRed
         let image = NSImage(size: NSSize(width: 18, height: 18))
         image.lockFocus()
         defer { image.unlockFocus() }
-        color.setFill()
-        color.setStroke()
-        if amount > 0 {
-            color.withAlphaComponent(amount).setFill()
-            // A red diamond distinguishes failure even when colors are hard to distinguish.
-            let path = NSBezierPath()
-            path.move(to: NSPoint(x: 9, y: 3))
-            path.line(to: NSPoint(x: 15, y: 9))
-            path.line(to: NSPoint(x: 9, y: 15))
-            path.line(to: NSPoint(x: 3, y: 9))
-            path.close()
-            path.fill()
+        let rect = NSRect(x: 5, y: 5, width: 8, height: 8)
+        color.withAlphaComponent(1 - spinner).setFill()
+        let radius = 4 - 3 * failure
+        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+        if spinner > 0 {
+            color.withAlphaComponent(spinner).setStroke()
+            let arc = NSBezierPath()
+            let start = 90 - 360 * phase
+            let sweep = 210 - 80 * cos(2 * .pi * phase)
+            arc.appendArc(withCenter: NSPoint(x: 9, y: 9), radius: 4.5,
+                          startAngle: start, endAngle: start - sweep, clockwise: true)
+            arc.lineWidth = 1.6
+            arc.lineCapStyle = .round
+            arc.stroke()
         }
-        if amount < 1 {
-            color.withAlphaComponent(1 - amount).setFill()
-            color.withAlphaComponent(1 - amount).setStroke()
-            let path = NSBezierPath(ovalIn: NSRect(x: 5, y: 5, width: 8, height: 8))
-            if transitioning { path.lineWidth = 2; path.stroke() } else { path.fill() }
-        }
-        image.isTemplate = false
         return image
     }
 }
