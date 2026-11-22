@@ -35,12 +35,12 @@ struct HealthContext: Equatable {
 enum ProbeResult: Equatable { case reachable, failed, inconclusive }
 
 struct HealthEvidence {
-    private(set) var failures = 0
-    var failed: Bool { failures >= 3 }
+    private(set) var failed = false
     mutating func record(_ result: ProbeResult) {
         switch result {
-        case .reachable, .inconclusive: failures = 0
-        case .failed: failures += 1
+        case .reachable: failed = false
+        case .failed: failed = true // Both independent destinations failed.
+        case .inconclusive: break
         }
     }
     static func combine(_ first: ProbeResult, _ second: ProbeResult) -> ProbeResult {
@@ -88,7 +88,7 @@ final class ProxyHealthClient: NSObject, URLSessionTaskDelegate, @unchecked Send
         }
         guard error.domain == NSURLErrorDomain else { return .inconclusive }
         switch URLError.Code(rawValue: error.code) {
-        case .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .networkConnectionLost: return .failed
+        case .notConnectedToInternet, .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .networkConnectionLost: return .failed
         default: return .inconclusive
         }
     }
@@ -114,11 +114,10 @@ final class TunnelHealth: ObservableObject {
     private var client: ProxyHealthClient?
     private var task: Task<Void, Never>?
     private var generation = 0
-    private var readyAt: TimeInterval = 0
     private var lastStarted = -Double.infinity
     private var timer: Timer?
     private var sleeping = false
-    private var offline = true
+    private var offline: Bool?
     private var pathIdentity = ""
     private let monitor = NWPathMonitor()
     private weak var vpn: VPNController?
@@ -153,8 +152,7 @@ final class TunnelHealth: ObservableObject {
         client?.cancel()
         client = nil
         evidence = HealthEvidence()
-        publish(failed: false)
-        readyAt = ProcessInfo.processInfo.systemUptime + 8
+        if failed { evidence.record(.failed) }
         lastStarted = -Double.infinity
     }
     func refresh() {
@@ -162,14 +160,18 @@ final class TunnelHealth: ObservableObject {
         let next = vpn.state == .connected ? vpn.healthContext : nil
         if next != context { context = next; reset() }
         guard vpn.state == .connected else {
-            publish(detail: vpn.state.description)
+            publish(failed: false, detail: vpn.state.description)
             return
         }
-        guard !sleeping, !offline else { publish(detail: "Health check paused while the network is unavailable."); return }
-        guard let context else { publish(detail: "Connected; no supported local proxy is available for health checks."); return }
+        guard !sleeping, let offline else { return }
+        if offline {
+            evidence.record(.failed)
+            publish(failed: true, detail: "The network is offline.")
+            return
+        }
+        guard let context else { publish(failed: false, detail: "Connected; no supported local proxy is available for health checks."); return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard now >= readyAt else { publish(detail: "Connected; waiting for the tunnel to settle…"); return }
-        guard task == nil, now - lastStarted >= 4 else { return }
+        guard task == nil, now - lastStarted >= 3.5 else { return }
         if client == nil { client = ProxyHealthClient(proxy: context.proxy) }
         guard let client else { return }
         lastStarted = now
@@ -180,7 +182,7 @@ final class TunnelHealth: ObservableObject {
         task = Task { [weak self] in
             let first = await client.check(firstURL)
             let result: ProbeResult
-            if first == .failed && !Task.isCancelled {
+            if first != .reachable && !Task.isCancelled {
                 result = HealthEvidence.combine(first, await client.check(secondURL))
             } else { result = first }
             guard let self, !Task.isCancelled, epoch == self.generation else { return }
@@ -191,7 +193,7 @@ final class TunnelHealth: ObservableObject {
             let detail: String
             switch result {
             case .reachable: detail = "HTTPS responded through the VPN’s local proxy."
-            case .failed: detail = self.evidence.failed ? "VPN connected, but HTTPS checks repeatedly timed out or failed through its proxy." : "A check failed; confirming before showing red…"
+            case .failed: detail = "Neither HTTPS destination responded through the VPN proxy."
             case .inconclusive: detail = "Connected; health check inconclusive."
             }
             self.publish(failed: self.evidence.failed, detail: detail)

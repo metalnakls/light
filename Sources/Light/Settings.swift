@@ -135,7 +135,7 @@ struct SettingsView: View {
             Button("Refresh Profiles") { vpn.refreshServices() }
             LabeledContent("Status", value: vpn.state.description)
             if vpn.state == .connected { Text(health.detail).font(.caption).foregroundStyle(.secondary) }
-            Text("Checks HTTPS response headers through the VPN proxy every four seconds. A failed check is confirmed with a second destination; three failed rounds show red.")
+            Text("Checks HTTPS response headers through the VPN proxy every four seconds. If the first destination misses, Light checks a second. Two failures show red.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button(vpn.state == .connected || vpn.state == .connecting ? "Disconnect" : "Connect") { vpn.toggle() }
