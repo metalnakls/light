@@ -26,6 +26,15 @@ struct PolicyChecks {
         health.publish(failed: false, detail: "Recovered")
         precondition(!health.failed && health.detail == "Recovered" && indicatorChanges == 2)
         withExtendedLifetime((vpnToken, healthToken)) {}
+        let sweep = PulseLeg(started: 10, duration: 3, easing: "smooth")
+        let returning = PulseLeg(started: 13, duration: 3, easing: "smooth", reverse: true)
+        precondition(sweep.position(at: 13) == returning.position(at: 13))
+        precondition(sweep.position(at: 10) == returning.position(at: 16))
+        precondition(sweep.position(at: 11.5) == 0.5)
+        // Transferring the glow to red leaves the current sweep in flight.
+        let transfer = FailureTransition(from: 0, to: 1, started: 11)
+        precondition(transfer.value(at: 11.12) > 0 && transfer.value(at: 11.12) < 1)
+        precondition(sweep.position(at: 11.12) > sweep.position(at: 11))
         let fade = FailureTransition(from: 0, to: 1, started: 10)
         precondition(fade.value(at: 10) == 0)
         precondition(fade.value(at: 11) == 1)

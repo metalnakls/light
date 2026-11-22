@@ -16,6 +16,7 @@ B589382CEB1A3CD1C313EAB3 = {isa = PBXBuildFile; fileRef = 0A1BC0823E022A3656DABF
 FC35F912015589756A6914E5 = {isa = PBXBuildFile; fileRef = 39BEB91233B86D72BF5F369A; };
 5A1111111111111111111100 = {isa = PBXBuildFile; productRef = 5A1111111111111111111101; };
 18B306494783F751EED6BD4F = {isa = PBXBuildFile; fileRef = 10BA38EA48B3B9E7A4BF44C6; };
+19B306494783F751EED6BD4F = {isa = PBXBuildFile; fileRef = 12BA38EA48B3B9E7A4BF44C6; };
 261F04BD681B112CE2D9775D = {isa = PBXBuildFile; fileRef = DD0E231A6F7CD79A56430B7E; };
 /* End PBXBuildFile section */
 
@@ -30,6 +31,7 @@ D74EB584FD86629BF941D963 = {isa = PBXFileReference; lastKnownFileType = sourceco
 0A1BC0823E022A3656DABF25 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Indicator.swift; sourceTree = "<group>"; };
 39BEB91233B86D72BF5F369A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updates.swift; sourceTree = "<group>"; };
 10BA38EA48B3B9E7A4BF44C6 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelHealth.swift; sourceTree = "<group>"; };
+12BA38EA48B3B9E7A4BF44C6 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pulse.swift; sourceTree = "<group>"; };
 DD0E231A6F7CD79A56430B7E = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItem.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -73,6 +75,7 @@ DD0E231A6F7CD79A56430B7E = {isa = PBXFileReference; lastKnownFileType = sourceco
 				3A1111111111111111111110 /* main.swift */,
 DD0E231A6F7CD79A56430B7E,
 10BA38EA48B3B9E7A4BF44C6,
+12BA38EA48B3B9E7A4BF44C6,
 39BEB91233B86D72BF5F369A,
 0A1BC0823E022A3656DABF25,
 536182F23307D5F6576D112B,
@@ -158,6 +161,7 @@ D74EB584FD86629BF941D963,
 				3A1111111111111111111111 /* main.swift in Sources */,
 261F04BD681B112CE2D9775D,
 18B306494783F751EED6BD4F,
+19B306494783F751EED6BD4F,
 FC35F912015589756A6914E5,
 B589382CEB1A3CD1C313EAB3,
 74377A5CDDF8F7815E599259,

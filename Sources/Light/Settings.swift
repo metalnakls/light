@@ -64,6 +64,10 @@ struct SettingsView: View {
     @State private var historyIndex = 0
     @State private var navigating = false
     @AppStorage("adaptiveColor") private var adaptiveColor = false
+    @AppStorage("indicatorMode") private var indicatorMode = "dot"
+    @AppStorage("pulseInterval") private var pulseInterval = 20.0
+    @AppStorage("pulseDuration") private var pulseDuration = 3.0
+    @AppStorage("pulseEasing") private var pulseEasing = "smooth"
     @State private var captureAllowed = CGPreflightScreenCaptureAccess()
     @AppStorage("indicatorColor") private var indicatorColor = "yellow"
 
@@ -164,11 +168,28 @@ struct SettingsView: View {
 
     @ViewBuilder private var appearance: some View {
         Section("Indicator") {
+            Picker("Mode", selection: $indicatorMode) {
+                Text("Dot").tag("dot")
+                Text("Pulse").tag("pulse")
+            }.pickerStyle(.segmented)
             Picker("Connected color", selection: $indicatorColor) {
                 Text("Yellow").tag("yellow")
                 Text("White").tag("white")
             }
-            if #available(macOS 14, *) {
+            if indicatorMode == "pulse" {
+                Stepper("Pulse every \(Int(pulseInterval)) seconds", value: $pulseInterval, in: 5...60, step: 1)
+                Slider(value: $pulseDuration, in: 1...5, step: 0.25) {
+                    Text("Sweep duration")
+                } minimumValueLabel: { Text("1s") } maximumValueLabel: { Text("5s") }
+                .accessibilityValue("\(pulseDuration) seconds")
+                Picker("Easing", selection: $pulseEasing) {
+                    Text("Smooth").tag("smooth")
+                    Text("Linear").tag("linear")
+                }
+                Text("Reopen Light for Settings or use your VPN shortcut between pulses.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if #available(macOS 14, *), indicatorMode != "pulse" {
                 Toggle("Use white on yellow backgrounds", isOn: $adaptiveColor)
                     .onChange(of: adaptiveColor) { enabled in
                         if enabled { captureAllowed = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() }

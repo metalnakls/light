@@ -5,6 +5,7 @@ import Foundation
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let vpn = VPNController()
     private var statusItem: NSStatusItem!
+    private let pulse = Pulse()
     private var hiding = false
     private let indicator = Indicator()
     private let health = TunnelHealth()
@@ -30,6 +31,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkeys.shared.onToggle = { [weak self] in self?.vpn.toggle() }
         Hotkeys.shared.onOpen = { [weak self] in self?.vpn.openShadowrocket() }
         Hotkeys.shared.start()
+        NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged),
+            name: UserDefaults.didChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
         appearanceTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -71,9 +76,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func preferencesChanged() {
+        // Defaults can be written from background queues.
+        DispatchQueue.main.async { [weak self] in self?.updateStatus() }
+    }
+    @objc private func screensChanged() { pulse.screensChanged() }
+
     func updateStatus() {
-        let visible = vpn.state != .disconnected && vpn.state != .unavailable
         let failed = vpn.state == .failed || health.failed
+        let pulseMode = UserDefaults.standard.string(forKey: "indicatorMode") == "pulse"
+        var pulseState = PulseState.off
+        if pulseMode {
+            switch vpn.state {
+            case .connecting, .disconnecting: pulseState = .connecting
+            case .connected: pulseState = failed ? .timeout : .connected
+            case .failed: pulseState = .timeout
+            default: break
+            }
+        }
+        pulse.update(pulseState, options: PulseOptions())
+        let visible = vpn.state != .disconnected && vpn.state != .unavailable && pulseState != .connected
         setVisible(visible, fade: vpn.state == .disconnected)
         indicator.update(button: statusItem.button, failed: failed,
                          transitioning: vpn.state == .connecting || vpn.state == .disconnecting, visible: visible)
@@ -90,7 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if visible || !fade || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             hiding = false
             button.alphaValue = 1
-            statusItem.isVisible = visible
+            if statusItem.isVisible != visible { statusItem.isVisible = visible }
         } else if statusItem.isVisible && !hiding {
             hiding = true
             NSAnimationContext.runAnimationGroup { context in
