@@ -4,12 +4,12 @@ import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let vpn = VPNController()
+    private let vpn = VPNController()
     private var statusItem: NSStatusItem!
     private let pulse = Pulse()
     private var hiding = false
     private let indicator = Indicator()
-    let health = TunnelHealth()
+    private let health = TunnelHealth()
     private var appearanceTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -137,7 +137,7 @@ private struct LightScenes: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        LightSettings(vpn: delegate.vpn, health: delegate.health)
+        LightSettings()
     }
 }
 

@@ -11,7 +11,7 @@ struct MemoryChecks {
         let vpn = VPNController(monitoring: false)
         let health = TunnelHealth()
         func mountSettings() -> NSHostingController<SettingsView> {
-            let host = NSHostingController(rootView: SettingsView(vpn: vpn, health: health))
+            let host = NSHostingController(rootView: SettingsView())
             let minimum = host.sizeThatFits(in: NSSize(width: 268, height: 79))
             precondition(minimum.width >= 620 && minimum.height >= 460,
                          "Settings must require a usable minimum size")

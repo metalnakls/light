@@ -3,16 +3,11 @@ import SystemConfiguration
 import Combine
 import CFNetwork
 
-struct VPNService: Identifiable, Equatable {
-    let id: String
-    let name: String
-}
-
 enum VPNState: Equatable {
     case unavailable, disconnected, connecting, connected, disconnecting, failed
     var description: String {
         switch self {
-        case .unavailable: return "Choose an available VPN profile."
+        case .unavailable: return "Shadowrocket VPN unavailable"
         case .disconnected: return "Disconnected"
         case .connecting: return "Connecting…"
         case .connected: return "Connected"
@@ -24,55 +19,46 @@ enum VPNState: Equatable {
 
 @MainActor
 final class VPNController: ObservableObject {
-    @Published private(set) var services: [VPNService] = []
     @Published private(set) var state: VPNState = .unavailable
-    @Published var error: String?
-    @Published var selectedID: String {
-        didSet {
-            UserDefaults.standard.set(selectedID, forKey: "vpnService")
-            attach()
-        }
-    }
     var onChange: (() -> Void)?
+    private let monitoring: Bool
+    private var serviceID = ""
     private var connection: SCNetworkConnection?
     private var timer: Timer?
     private var requestedAt: Date?
     private var requestedConnection: Bool?
 
     init(monitoring: Bool = true) {
-        if !monitoring { selectedID = ""; return }
-        selectedID = UserDefaults.standard.string(forKey: "vpnService") ?? ""
-        refreshServices()
-        attach()
+        self.monitoring = monitoring
+        guard monitoring else { return }
+        refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
     }
 
-    func refreshServices() {
+    private func attachShadowrocket() {
         guard let preferences = SCPreferencesCreate(nil, "Light" as CFString, nil) else { return }
-        services = (SCNetworkServiceCopyAll(preferences) as? [SCNetworkService] ?? []).compactMap { service in
+        let candidates = (SCNetworkServiceCopyAll(preferences) as? [SCNetworkService] ?? []).compactMap { service -> (id: String, connection: SCNetworkConnection)? in
             guard SCNetworkServiceGetEnabled(service),
+                  (SCNetworkServiceGetName(service) as String?)?.caseInsensitiveCompare("Shadowrocket") == .orderedSame,
                   let id = SCNetworkServiceGetServiceID(service) as String?,
                   let candidate = SCNetworkConnectionCreateWithServiceID(nil, id as CFString, nil, nil),
                   SCNetworkConnectionGetStatus(candidate) != .invalid else { return nil }
-            return VPNService(id: id, name: SCNetworkServiceGetName(service) as String? ?? "VPN")
-        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        // Never silently switch away from a previously selected profile.
-        if selectedID.isEmpty, let shadowrocket = services.first(where: { $0.name.lowercased() == "shadowrocket" }) {
-            selectedID = shadowrocket.id
+            return (id, candidate)
         }
-    }
-
-    private func attach() {
-        connection = selectedID.isEmpty ? nil : SCNetworkConnectionCreateWithServiceID(nil, selectedID as CFString, nil, nil)
+        let savedID = UserDefaults.standard.string(forKey: "vpnService")
+        guard let match = candidates.first(where: { $0.id == savedID }) ?? candidates.min(by: { $0.id < $1.id }) else { return }
+        serviceID = match.id
+        connection = match.connection
         requestedAt = nil
         requestedConnection = nil
-        error = nil
-        refresh()
     }
 
     func refresh() {
+        if monitoring && (connection.map(SCNetworkConnectionGetStatus) ?? .invalid) == .invalid {
+            attachShadowrocket()
+        }
         let next: VPNState
         if let connection {
             switch SCNetworkConnectionGetStatus(connection) {
@@ -94,7 +80,7 @@ final class VPNController: ObservableObject {
                 self.requestedAt = nil
                 requestedConnection = nil
             } else if Date().timeIntervalSince(requestedAt) > 30 {
-                error = "The VPN did not finish \(desired ? "connecting" : "disconnecting"). Open Shadowrocket to check its configuration."
+                NSLog("The Shadowrocket VPN did not finish \(desired ? "connecting" : "disconnecting").")
                 self.requestedAt = nil
                 requestedConnection = nil
             }
@@ -107,24 +93,23 @@ final class VPNController: ObservableObject {
         switch state {
         case .connected, .connecting: disconnect()
         case .disconnected: connect()
-        default: error = "Wait for the VPN transition or select an available profile in Settings."
+        default: break
         }
     }
     func connect() { request(connected: true) }
     func disconnect() { request(connected: false) }
 
     private func request(connected: Bool) {
-        guard let connection else { error = "Choose a VPN profile in Settings first."; return }
+        guard let connection else { return }
         guard requestedAt == nil else { return }
         let accepted = connected
             ? SCNetworkConnectionStart(connection, nil, true)
             : SCNetworkConnectionStop(connection, true)
         guard accepted else {
-            error = "macOS could not \(connected ? "connect" : "disconnect") this VPN: \(String(cString: SCErrorString(SCError())))"
+            NSLog("macOS could not \(connected ? "connect" : "disconnect") the Shadowrocket VPN: \(String(cString: SCErrorString(SCError())))")
             onChange?()
             return
         }
-        error = nil
         requestedAt = Date()
         requestedConnection = connected
         refresh()
@@ -139,16 +124,16 @@ final class VPNController: ObservableObject {
               let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any],
               let scopes = settings["__SCOPED__"] as? [String: [String: Any]],
               let scoped = scopes[interface], let proxy = HealthProxy(settings: scoped) else { return nil }
-        return HealthContext(serviceID: selectedID, interface: interface, proxy: proxy)
+        return HealthContext(serviceID: serviceID, interface: interface, proxy: proxy)
     }
 
     func openShadowrocket() {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.liguangming.Shadowrocket") else {
-            error = "Shadowrocket is not installed. Install and configure it before using Light."
+            NSLog("Shadowrocket is not installed.")
             return
         }
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
-            if let error { Task { @MainActor in self.error = error.localizedDescription } }
+            if let error { NSLog("Could not open Shadowrocket: \(error.localizedDescription)") }
         }
     }
 }
