@@ -14,7 +14,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.title = "Light Settings"
         window.toolbarStyle = .automatic
-        window.minSize = NSSize(width: 620, height: 460)
+        window.minSize = SettingsView.minimumSize
         window.setFrameAutosaveName("LightSettings")
         window.center()
         window.delegate = self
@@ -22,8 +22,22 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
     func loadContent() {
-        guard window?.contentViewController == nil else { return }
-        window?.contentViewController = NSHostingController(rootView: SettingsView(vpn: vpn, health: health))
+        guard let window, window.contentViewController == nil else { return }
+        let previousFrame = window.frame
+        let hosting = NSHostingController(rootView: SettingsView(vpn: vpn, health: health))
+        // Use SwiftUI's minimum while keeping the window's current size on attachment.
+        hosting.sizingOptions = .minSize
+        window.contentViewController = hosting
+
+        let minimum = SettingsView.minimumSize
+        window.minSize = minimum
+        var frame = previousFrame
+        frame.size.width = max(frame.width, minimum.width)
+        frame.size.height = max(frame.height, minimum.height)
+        frame.origin.y = previousFrame.maxY - frame.height
+        if window.frame != frame {
+            window.setFrame(window.constrainFrameRect(frame, to: window.screen), display: false)
+        }
     }
     override func showWindow(_ sender: Any?) {
         loadContent()
@@ -54,6 +68,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 }
 
 struct SettingsView: View {
+    static let minimumSize = NSSize(width: 620, height: 460)
+
     @ObservedObject var vpn: VPNController
     @ObservedObject var health: TunnelHealth
     @ObservedObject private var login = LoginItem.shared
@@ -108,6 +124,7 @@ struct SettingsView: View {
             history = Array(history.prefix(historyIndex + 1)) + [tab]
             historyIndex = history.count - 1
         }
+        .frame(minWidth: Self.minimumSize.width, minHeight: Self.minimumSize.height)
     }
 
     private func navigate(_ delta: Int) {

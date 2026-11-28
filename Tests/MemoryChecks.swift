@@ -10,10 +10,23 @@ struct MemoryChecks {
         let vpn = VPNController(monitoring: false)
         let health = TunnelHealth()
         let settings = SettingsWindowController(vpn: vpn, health: health)
+        let window = settings.window!
+        let minimum = NSSize(width: 620, height: 460)
+        // Simulate an undersized frame before the settings content is first attached.
+        var frame = window.frame
+        frame.size = NSSize(width: 268, height: 79)
+        window.setFrame(frame, display: false)
         autoreleasepool {
             settings.loadContent()
-            settings.window?.contentView?.layoutSubtreeIfNeeded()
+            window.contentView?.layoutSubtreeIfNeeded()
+            precondition(window.frame.width >= minimum.width && window.frame.height >= minimum.height,
+                         "Settings must recover from an undersized frame")
+            precondition(window.minSize.width >= minimum.width && window.minSize.height >= minimum.height,
+                         "Settings minimum is too small: \(window.minSize)")
         }
+        frame = window.frame
+        frame.size = NSSize(width: 768, height: 590)
+        window.setFrame(frame, display: false)
         vpn.applyStatus(.connected)
 
         func drain() {
@@ -68,6 +81,10 @@ struct MemoryChecks {
             autoreleasepool {
                 settings.loadContent()
                 settings.window?.contentView?.layoutSubtreeIfNeeded()
+                precondition(window.frame.size == frame.size,
+                             "Reopening settings changed the window size to \(window.frame.size)")
+                precondition(window.minSize.width >= minimum.width && window.minSize.height >= minimum.height,
+                             "Reopening settings reduced the minimum to \(window.minSize)")
             }
         }
         settings.window?.close()
