@@ -70,6 +70,10 @@ struct PolicyChecks {
         precondition(KeyCombination.toggle.keyCode == UInt32(kVK_ANSI_V))
         precondition(KeyCombination.toggle.modifiers == UInt32(cmdKey | optionKey | controlKey))
         precondition(KeyCombination.open.modifiers == UInt32(cmdKey | optionKey | controlKey | shiftKey))
+        precondition(KeyCombination.toggle.displayLabel == "✦V")
+        precondition(KeyCombination.open.displayLabel == "✦⇧V")
+        let custom = KeyCombination(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(optionKey | cmdKey), label: "⌥⌘K")
+        precondition(custom.displayLabel == "⌥⌘K")
         precondition(KeyCombination.open != KeyCombination.toggle)
         print("Passed: failure confirmation, recovery, proxy validation, contrast, and default hotkeys")
     }

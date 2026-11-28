@@ -6,6 +6,11 @@ struct KeyCombination: Codable, Equatable {
     var keyCode: UInt32
     var modifiers: UInt32
     var label: String
+    var displayLabel: String {
+        if label.hasPrefix("⌃⌥⇧⌘") { return "✦⇧" + label.dropFirst(4) }
+        if label.hasPrefix("⌃⌥⌘") { return "✦" + label.dropFirst(3) }
+        return label
+    }
     static let toggle = KeyCombination(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(cmdKey | optionKey | controlKey), label: "⌃⌥⌘V")
     static let open = KeyCombination(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(cmdKey | optionKey | controlKey | shiftKey), label: "⌃⌥⇧⌘V")
 }
@@ -77,7 +82,7 @@ final class Hotkeys: ObservableObject {
             let result = RegisterEventHotKey(key.keyCode, key.modifiers,
                 EventHotKeyID(signature: 0x4C495447, id: UInt32(index + 1)), GetApplicationEventTarget(), 0, &ref)
             guard result == noErr, let ref else {
-                error = "\(key.label) is already in use. Choose another shortcut or remove its assignment in the other app."
+                error = "\(key.displayLabel) is already in use. Choose another shortcut or remove its assignment in the other app."
                 return false
             }
             refs.append(ref)
@@ -92,10 +97,10 @@ struct ShortcutRecorder: NSViewRepresentable {
     let onChange: (KeyCombination) -> Void
     func makeNSView(context: Context) -> RecorderButton { RecorderButton() }
     func updateNSView(_ button: RecorderButton, context: Context) {
-        button.savedTitle = combination.label
+        button.savedTitle = combination.displayLabel
         button.onChange = onChange
         button.setAccessibilityLabel(title)
-        if !button.recording { button.title = combination.label }
+        if !button.recording { button.title = button.savedTitle }
     }
 }
 
