@@ -5,39 +5,36 @@ import Sparkle
 @MainActor
 final class Updates: ObservableObject {
     static let shared = Updates()
-    @Published var checks = true
-    @Published var downloads = true
-    @Published var canCheck = false
-    @Published var error: String?
+    @Published private(set) var canCheck = false
     private let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
-    private var observations: [NSKeyValueObservation] = []
+    private var observation: NSKeyValueObservation?
 
     func start() {
         #if !DEBUG
+        let updater = controller.updater
+        // Restore the policy for preferences saved by earlier builds. Sparkle also
+        // accepts -SUEnableAutomaticChecks NO for the current process.
+        let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        if arguments["SUEnableAutomaticChecks"] == nil && !updater.automaticallyChecksForUpdates {
+            updater.automaticallyChecksForUpdates = true
+        }
+        if updater.automaticallyChecksForUpdates && !updater.automaticallyDownloadsUpdates {
+            updater.automaticallyDownloadsUpdates = true
+        }
         do {
-            try controller.updater.start()
-            if controller.updater.automaticallyChecksForUpdates {
-                controller.updater.checkForUpdatesInBackground()
+            try updater.start()
+            if updater.automaticallyChecksForUpdates {
+                updater.checkForUpdatesInBackground()
             }
         } catch {
-            self.error = error.localizedDescription
+            NSLog("Could not start update checks: \(error.localizedDescription)")
             return
         }
-        observations = [
-            controller.updater.observe(\.automaticallyChecksForUpdates, options: [.initial, .new]) { updater, _ in
-                Task { @MainActor in self.checks = updater.automaticallyChecksForUpdates }
-            },
-            controller.updater.observe(\.automaticallyDownloadsUpdates, options: [.initial, .new]) { updater, _ in
-                Task { @MainActor in self.downloads = updater.automaticallyDownloadsUpdates }
-            },
-            controller.updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { updater, _ in
-                Task { @MainActor in self.canCheck = updater.canCheckForUpdates }
-            }
-        ]
+        observation = updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { updater, _ in
+            Task { @MainActor in self.canCheck = updater.canCheckForUpdates }
+        }
         #endif
     }
-    func setChecks(_ enabled: Bool) { controller.updater.automaticallyChecksForUpdates = enabled }
-    func setDownloads(_ enabled: Bool) { controller.updater.automaticallyDownloadsUpdates = enabled }
     func check() {
         NSApp.activate(ignoringOtherApps: true)
         controller.checkForUpdates(nil)

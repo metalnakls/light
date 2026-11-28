@@ -40,11 +40,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func clicked() {
         if NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
-            showSettings()
+            showStatusMenu()
         } else { vpn.disconnect() }
     }
 
-    private func showSettings() {
+    private func showStatusMenu() {
+        guard let button = statusItem.button else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: "").target = self
+        let check = menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        check.target = self
+        check.isEnabled = Updates.shared.canCheck
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Light", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "").target = NSApp
+        let bottom = button.isFlipped ? button.bounds.maxY : button.bounds.minY
+        menu.popUp(positioning: nil, at: NSPoint(x: button.bounds.minX, y: bottom), in: button)
+    }
+
+    @objc private func checkForUpdates() { Updates.shared.check() }
+
+    @objc private func showSettings() {
         // Let SwiftUI finish installing the application menu during a cold launch.
         DispatchQueue.main.async { LightSettings.open() }
     }
@@ -129,6 +145,18 @@ private struct LightScenes: App {
 
     var body: some Scene {
         LightSettings()
+            .commands { UpdateCommands() }
+    }
+}
+
+private struct UpdateCommands: Commands {
+    @ObservedObject private var updates = Updates.shared
+
+    var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("Check for Updates…") { updates.check() }
+                .disabled(!updates.canCheck)
+        }
     }
 }
 
