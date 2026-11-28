@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import SwiftUI
 
 // Offline integration test: no AppDelegate, VPN monitoring, probes, hotkeys,
 // login registration, or updater startup. Only synthetic model changes.
@@ -9,24 +10,18 @@ struct MemoryChecks {
         NSApplication.shared.setActivationPolicy(.prohibited)
         let vpn = VPNController(monitoring: false)
         let health = TunnelHealth()
-        let settings = SettingsWindowController(vpn: vpn, health: health)
-        let window = settings.window!
-        let minimum = NSSize(width: 620, height: 460)
-        // Simulate an undersized frame before the settings content is first attached.
-        var frame = window.frame
-        frame.size = NSSize(width: 268, height: 79)
-        window.setFrame(frame, display: false)
-        autoreleasepool {
-            settings.loadContent()
-            window.contentView?.layoutSubtreeIfNeeded()
-            precondition(window.frame.width >= minimum.width && window.frame.height >= minimum.height,
-                         "Settings must recover from an undersized frame")
-            precondition(window.minSize.width >= minimum.width && window.minSize.height >= minimum.height,
-                         "Settings minimum is too small: \(window.minSize)")
+        func mountSettings() -> NSHostingController<SettingsView> {
+            let host = NSHostingController(rootView: SettingsView(vpn: vpn, health: health))
+            let minimum = host.sizeThatFits(in: NSSize(width: 268, height: 79))
+            precondition(minimum.width >= 620 && minimum.height >= 460,
+                         "Settings must require a usable minimum size")
+            host.view.frame.size = NSSize(width: 768, height: 590)
+            host.view.layoutSubtreeIfNeeded()
+            return host
         }
-        frame = window.frame
-        frame.size = NSSize(width: 768, height: 590)
-        window.setFrame(frame, display: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 768, height: 590),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: true)
+        autoreleasepool { window.contentViewController = mountSettings() }
         vpn.applyStatus(.connected)
 
         func drain() {
@@ -45,7 +40,7 @@ struct MemoryChecks {
         }
         // Exercise steady polling with settings loaded, then real changes while closed.
         for closed in [false, true] {
-            if closed { settings.window?.close() }
+            if closed { window.contentViewController = nil }
             var baseline: Int64 = 0
             for batch in 0..<4 {
                 for index in 0..<1000 {
@@ -66,28 +61,6 @@ struct MemoryChecks {
                 }
             }
         }
-        autoreleasepool { settings.loadContent() }
-        for _ in 0..<30 {
-            weak var host: NSViewController?
-            // Deliver the delegate event directly: this offscreen test never orders
-            // the window front again, so repeated NSWindow.close() calls are no-ops.
-            autoreleasepool {
-                host = settings.window?.contentViewController
-                settings.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: settings.window))
-            }
-            for _ in 0..<10 { drain() }
-            precondition(settings.window?.contentViewController == nil, "Closed settings must detach their graph")
-            precondition(host == nil, "Closed hosting controller must be released")
-            autoreleasepool {
-                settings.loadContent()
-                settings.window?.contentView?.layoutSubtreeIfNeeded()
-                precondition(window.frame.size == frame.size,
-                             "Reopening settings changed the window size to \(window.frame.size)")
-                precondition(window.minSize.width >= minimum.width && window.minSize.height >= minimum.height,
-                             "Reopening settings reduced the minimum to \(window.minSize)")
-            }
-        }
-        settings.window?.close()
-        print("Passed: bounded settings memory and 30 settings teardown/recreate cycles")
+        print("Passed: bounded settings memory and SwiftUI minimum size")
     }
 }

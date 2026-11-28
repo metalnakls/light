@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -8,9 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let pulse = Pulse()
     private var hiding = false
     private let indicator = Indicator()
-    private let health = TunnelHealth()
+    let health = TunnelHealth()
     private var appearanceTimer: Timer?
-    private lazy var settings = SettingsWindowController(vpn: vpn, health: health)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -53,15 +53,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else { vpn.disconnect() }
     }
 
-    @objc func showSettings() {
-        UserDefaults.standard.set(true, forKey: "hasOpenedSettings")
-        settings.showWindow(nil)
+    private func showSettings() {
+        // Let SwiftUI finish installing the application menu during a cold launch.
+        DispatchQueue.main.async { LightSettings.open() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showSettings()
         return false
     }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     @objc private func handleURL(event: NSAppleEventDescriptor, replyEvent: NSAppleEventDescriptor) {
         guard let raw = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
@@ -131,6 +133,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 }
 
+private struct LightScenes: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        LightSettings(vpn: delegate.vpn, health: delegate.health)
+    }
+}
+
 @main
 enum LightApp {
     @MainActor static func main() {
@@ -144,10 +154,7 @@ enum LightApp {
             print("Launch at Login: \(login.enabled ? "enabled" : "disabled"); status=\(login.status.rawValue)")
             return
         }
-        let app = NSApplication.shared
-        let delegate = AppDelegate()
-        app.delegate = delegate
-        withExtendedLifetime(delegate) { app.run() }
+        LightScenes.main()
     }
 }
 

@@ -2,83 +2,47 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class SettingsWindowController: NSWindowController, NSWindowDelegate {
-    private let vpn: VPNController
-    private let health: TunnelHealth
+struct LightSettings: Scene {
+    let vpn: VPNController
+    let health: TunnelHealth
 
-    init(vpn: VPNController, health: TunnelHealth) {
-        self.vpn = vpn
-        self.health = health
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 540),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
-        super.init(window: window)
-        window.title = "Light Settings"
-        window.toolbarStyle = .automatic
-        window.minSize = SettingsView.minimumSize
-        window.setFrameAutosaveName("LightSettings")
-        window.center()
-        window.delegate = self
-        window.isReleasedWhenClosed = false
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
-    func loadContent() {
-        guard let window, window.contentViewController == nil else { return }
-        let previousFrame = window.frame
-        let hosting = NSHostingController(rootView: SettingsView(vpn: vpn, health: health))
-        // Use SwiftUI's minimum while keeping the window's current size on attachment.
-        hosting.sizingOptions = .minSize
-        window.contentViewController = hosting
-
-        let minimum = SettingsView.minimumSize
-        window.minSize = minimum
-        var frame = previousFrame
-        frame.size.width = max(frame.width, minimum.width)
-        frame.size.height = max(frame.height, minimum.height)
-        frame.origin.y = previousFrame.maxY - frame.height
-        if window.frame != frame {
-            window.setFrame(window.constrainFrameRect(frame, to: window.screen), display: false)
+    var body: some Scene {
+        Settings {
+            SettingsView(vpn: vpn, health: health)
+                .resizableSettingsWindow()
+                .onAppear {
+                    UserDefaults.standard.set(true, forKey: "hasOpenedSettings")
+                    NSApp.setActivationPolicy(.regular)
+                }
+                .onDisappear {
+                    NSApp.setActivationPolicy(.accessory)
+                }
         }
+        .defaultSize(SettingsView.defaultSize)
+        .windowResizability(.contentMinSize)
     }
-    override func showWindow(_ sender: Any?) {
-        loadContent()
+
+    static func open() {
+        // Invoke the Settings scene's standard Command–Comma menu command from AppKit entry points.
+        guard let menu = NSApp.mainMenu?.items.first?.submenu,
+              let index = menu.items.firstIndex(where: {
+                  $0.keyEquivalent == "," && $0.keyEquivalentModifierMask == .command
+              }) else { return }
         NSApp.setActivationPolicy(.regular)
-        super.showWindow(sender)
-        window?.makeKeyAndOrderFront(nil)
+        menu.performActionForItem(at: index)
         NSApp.activate(ignoringOtherApps: true)
-    }
-    func windowWillClose(_ notification: Notification) {
-        // Hidden hosting controllers still observe models. Release the graph on close.
-        window?.makeFirstResponder(nil)
-        window?.contentViewController = nil
-        window?.contentView = nil
-        NSApp.setActivationPolicy(.accessory)
-    }
-}
-
-enum SettingsTab: String, CaseIterable, Identifiable {
-    case connection = "Connection", appearance = "Appearance", about = "About"
-    var id: Self { self }
-    var symbol: String {
-        switch self {
-        case .connection: return "network"
-        case .appearance: return "circle.lefthalf.filled"
-        case .about: return "info.circle"
-        }
     }
 }
 
 struct SettingsView: View {
-    static let minimumSize = NSSize(width: 620, height: 460)
+    static let defaultSize = CGSize(width: 700, height: 540)
+    static let minimumSize = CGSize(width: 620, height: 460)
 
     @ObservedObject var vpn: VPNController
     @ObservedObject var health: TunnelHealth
     @ObservedObject private var login = LoginItem.shared
     @ObservedObject private var updates = Updates.shared
     @ObservedObject private var hotkeys = Hotkeys.shared
-    @State private var selection: SettingsTab? = .connection
-    @State private var history: [SettingsTab] = [.connection]
-    @State private var historyIndex = 0
-    @State private var navigating = false
     @AppStorage("adaptiveColor") private var adaptiveColor = false
     @AppStorage("indicatorMode") private var indicatorMode = "dot"
     @AppStorage("pulseInterval") private var pulseInterval = 20.0
@@ -88,52 +52,18 @@ struct SettingsView: View {
     @AppStorage("indicatorColor") private var indicatorColor = "yellow"
 
     var body: some View {
-        NavigationSplitView(columnVisibility: .constant(.all)) {
-            List(SettingsTab.allCases, selection: $selection) { tab in
-                Label(tab.rawValue, systemImage: tab.symbol).tag(tab)
-            }
-            .listStyle(.sidebar)
-            .softScrollEdges()
-            .navigationTitle("Settings")
-            .navigationSplitViewColumnWidth(min: 160, ideal: 180, max: 220)
-        } detail: {
-            Form {
-                switch selection ?? .connection {
-                case .connection: connection
-                case .appearance: appearance
-                case .about: about
-                }
-            }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .settingsMargins()
-            .navigationTitle((selection ?? .connection).rawValue)
+        Form {
+            connection
+            appearance
+            about
         }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .settingsMargins()
+        .softScrollEdges()
         .navigationTitle("Settings")
-        .navigationSplitViewStyle(.balanced)
-        .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
-                Button { navigate(-1) } label: { Image(systemName: "chevron.left") }
-                    .help("Back").accessibilityLabel("Back").disabled(historyIndex == 0)
-                Button { navigate(1) } label: { Image(systemName: "chevron.right") }
-                    .help("Forward").accessibilityLabel("Forward").disabled(historyIndex == history.count - 1)
-            }
-        }
-        .onChange(of: selection) { tab in
-            guard !navigating, let tab, history[historyIndex] != tab else { return }
-            history = Array(history.prefix(historyIndex + 1)) + [tab]
-            historyIndex = history.count - 1
-        }
-        .frame(minWidth: Self.minimumSize.width, minHeight: Self.minimumSize.height)
-    }
-
-    private func navigate(_ delta: Int) {
-        let next = historyIndex + delta
-        guard history.indices.contains(next) else { return }
-        navigating = true
-        historyIndex = next
-        selection = history[next]
-        DispatchQueue.main.async { navigating = false }
+        .frame(minWidth: Self.minimumSize.width, idealWidth: Self.defaultSize.width, maxWidth: .infinity,
+               minHeight: Self.minimumSize.height, idealHeight: Self.defaultSize.height, maxHeight: .infinity)
     }
 
     @ViewBuilder private var connection: some View {
@@ -242,6 +172,14 @@ struct SettingsView: View {
 }
 
 private extension View {
+    @ViewBuilder func resizableSettingsWindow() -> some View {
+        if #available(macOS 15.0, *) {
+            windowResizeBehavior(.enabled).windowMinimizeBehavior(.enabled)
+        } else {
+            self
+        }
+    }
+
     @ViewBuilder func softScrollEdges() -> some View {
         if #available(macOS 26, *) { scrollEdgeEffectStyle(.soft, for: .all) } else { self }
     }
