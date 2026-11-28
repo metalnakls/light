@@ -1,5 +1,4 @@
 import AppKit
-import ScreenCaptureKit
 
 struct FailureTransition {
     static let duration: TimeInterval = 0.24
@@ -15,8 +14,6 @@ struct FailureTransition {
 
 @MainActor
 final class Indicator {
-    private(set) var useWhite = false
-    private var sampling = false
     private var failure: FailureTransition?
     private var spinner: FailureTransition?
     private var timer: Timer?
@@ -65,41 +62,8 @@ final class Indicator {
         }
     }
 
-    func sample(near button: NSStatusBarButton?) async {
-        guard UserDefaults.standard.bool(forKey: "adaptiveColor"), CGPreflightScreenCaptureAccess(),
-              !sampling, let button, let window = button.window, let screen = window.screen,
-              let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-              #available(macOS 14, *) else { useWhite = false; return }
-        sampling = true
-        defer { sampling = false }
-        do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard let display = content.displays.first(where: { $0.displayID == number.uint32Value }) else { return }
-            let filter = SCContentFilter(display: display, excludingWindows: [])
-            let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
-            let config = SCStreamConfiguration()
-            // Sample a strip inside the button's empty left margin, away from the dot.
-            config.sourceRect = CGRect(x: max(0, rect.minX - screen.frame.minX + 1),
-                y: max(0, screen.frame.maxY - rect.midY - 1), width: 2, height: 2)
-            config.width = 2
-            config.height = 2
-            config.showsCursor = false
-            config.capturesAudio = false
-            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-            let bitmap = NSBitmapImageRep(cgImage: image)
-            guard let color = bitmap.colorAt(x: 0, y: 0)?.usingColorSpace(.deviceRGB) else { return }
-            var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
-            color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-            useWhite = Self.isYellow(hue: hue, saturation: saturation, brightness: brightness)
-        } catch { useWhite = false }
-    }
-
-    static func isYellow(hue: CGFloat, saturation: CGFloat, brightness: CGFloat) -> Bool {
-        (0.09...0.20).contains(hue) && saturation > 0.25 && brightness > 0.4
-    }
-
     private func image(failure: Double, spinner: Double, phase: Double) -> NSImage {
-        let white = UserDefaults.standard.string(forKey: "indicatorColor") == "white" || useWhite
+        let white = UserDefaults.standard.string(forKey: "indicatorColor") == "white"
         let healthy: NSColor = white ? .white : .systemYellow
         let color = healthy.blended(withFraction: failure, of: .systemRed) ?? .systemRed
         let image = NSImage(size: NSSize(width: 18, height: 18))

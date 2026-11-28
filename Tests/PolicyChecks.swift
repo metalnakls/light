@@ -63,10 +63,6 @@ struct PolicyChecks {
         precondition(HealthProxy(settings: ["HTTPSEnable": 0, "HTTPSProxy": "127.0.0.1", "HTTPSPort": 1082]) == nil)
         precondition(HealthProxy(settings: ["HTTPSEnable": 1, "HTTPSProxy": "example.com", "HTTPSPort": 1082]) == nil)
         precondition(HealthProxy(settings: ["HTTPSEnable": 1, "HTTPSProxy": "127.0.0.1", "HTTPSPort": 70000]) == nil)
-        precondition(Indicator.isYellow(hue: 0.15, saturation: 0.8, brightness: 0.9))
-        precondition(!Indicator.isYellow(hue: 0.15, saturation: 0.1, brightness: 0.9), "Neutral backgrounds stay yellow")
-        precondition(!Indicator.isYellow(hue: 0.15, saturation: 0.8, brightness: 0.2), "Dark backgrounds stay yellow")
-        precondition(!Indicator.isYellow(hue: 0.65, saturation: 0.8, brightness: 0.9), "Blue is not yellow")
         precondition(KeyCombination.toggle.keyCode == UInt32(kVK_ANSI_V))
         precondition(KeyCombination.toggle.modifiers == UInt32(cmdKey | optionKey | controlKey))
         precondition(KeyCombination.open.modifiers == UInt32(cmdKey | optionKey | controlKey | shiftKey))
@@ -75,6 +71,6 @@ struct PolicyChecks {
         let custom = KeyCombination(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(optionKey | cmdKey), label: "⌥⌘K")
         precondition(custom.displayLabel == "⌥⌘K")
         precondition(KeyCombination.open != KeyCombination.toggle)
-        print("Passed: failure confirmation, recovery, proxy validation, contrast, and default hotkeys")
+        print("Passed: failure confirmation, recovery, proxy validation, and shortcut labels")
     }
 }

@@ -10,7 +10,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hiding = false
     private let indicator = Indicator()
     private let health = TunnelHealth()
-    private var appearanceTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -35,14 +34,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: UserDefaults.didChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        appearanceTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                guard self.statusItem.isVisible else { return }
-                await self.indicator.sample(near: self.statusItem.button)
-                self.updateStatus()
-            }
-        }
         updateStatus()
         if !UserDefaults.standard.bool(forKey: "hasOpenedSettings") { showSettings() }
     }
