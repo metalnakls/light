@@ -10,22 +10,67 @@ struct MemoryChecks {
         NSApplication.shared.setActivationPolicy(.prohibited)
         let vpn = VPNController(monitoring: false)
         let health = TunnelHealth()
-        func mountSettings() -> NSHostingController<SettingsView> {
-            let host = NSHostingController(rootView: SettingsView())
-            let minimum = host.sizeThatFits(in: NSSize(width: 268, height: 79))
-            precondition(minimum.width >= 620 && minimum.height >= 460,
-                         "Settings must require a usable minimum size")
-            host.view.frame.size = NSSize(width: 768, height: 590)
-            host.view.layoutSubtreeIfNeeded()
-            return host
-        }
+        let defaultsName = "Light.Settings.Check.\(UUID())"
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        defaults.set("dot", forKey: "indicatorMode")
+        let host = NSHostingController(rootView: SettingsView().defaultAppStorage(defaults))
+        host.sizingOptions = .minSize
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 768, height: 590),
-                              styleMask: [.titled, .resizable], backing: .buffered, defer: true)
-        autoreleasepool { window.contentViewController = mountSettings() }
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: true)
+        window.contentViewController = host
         vpn.applyStatus(.connected)
 
         func drain() {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.0001))
+        }
+        func findSwitch(in view: NSView) -> NSSwitch? {
+            if let control = view as? NSSwitch { return control }
+            return view.subviews.lazy.compactMap { findSwitch(in: $0) }.first
+        }
+        func settleLayout() {
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.04))
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+        }
+        settleLayout()
+        let dotSize = window.frame.size
+        precondition(dotSize.width == 440 && window.maxSize == dotSize, "Settings must open at its fitted maximum: \(dotSize), \(window.maxSize)")
+        precondition(window.minSize.width == 440 && window.minSize.height < dotSize.height,
+                     "Settings must resize vertically only: \(window.minSize)")
+        defaults.set("pulse", forKey: "indicatorMode")
+        settleLayout()
+        let pulseSize = window.frame.size
+        precondition(pulseSize.height > dotSize.height && pulseSize == window.maxSize,
+                     "A fully expanded window must refit when Pulse adds controls: \(pulseSize), \(window.maxSize)")
+        for height in [window.minSize.height, pulseSize.height] {
+            window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 440, height: height)), display: false)
+            settleLayout()
+            precondition(window.frame.height == height, "The selected height must survive layout")
+            precondition(window.toolbarStyle == .unified)
+            precondition(window.toolbar?.displayMode == .iconOnly, "The title bar must not add captions")
+            let items = window.toolbar!.items
+            let expectedItems: [NSToolbarItem.Identifier] = [.init("light-title"), .flexibleSpace, .init("launch-at-login"), .space]
+            precondition(items.map(\.itemIdentifier) == expectedItems)
+            precondition(!items[0].isBordered && !items[2].isBordered, "The title and switch must not get toolbar borders")
+            let titleView = items[0].view!
+            let title = titleView.convert(titleView.bounds, to: nil)
+            guard let loginSwitch = findSwitch(in: items[2].view!) else {
+                preconditionFailure("The toolbar must contain the native login switch")
+            }
+            let toggle = loginSwitch.convert(loginSwitch.bounds, to: nil)
+            let zoomButton = window.standardWindowButton(.zoomButton)!
+            let trafficLights = zoomButton.convert(zoomButton.bounds, to: nil)
+            let titleBarHeight = window.frame.height - window.contentLayoutRect.maxY
+            precondition(titleBarHeight >= 44, "The unified title bar must have room around its controls: \(titleBarHeight)")
+            precondition(title.minX >= trafficLights.maxX && title.midX < window.frame.width / 3,
+                         "The title must sit just right of the traffic lights: \(title), \(trafficLights)")
+            let trailingInset = window.frame.width - toggle.maxX
+            precondition(trailingInset > 4 && abs(toggle.midY - title.midY) < 3,
+                         "The login switch must leave room for the native toolbar spacer: \(trailingInset) points")
+            precondition(abs(title.midY - trafficLights.midY) < 4,
+                         "The title and traffic lights must share the same row: \(title), \(trafficLights)")
         }
         func footprint() -> Int64 {
             var info = task_vm_info_data_t()
@@ -61,6 +106,6 @@ struct MemoryChecks {
                 }
             }
         }
-        print("Passed: bounded settings memory and SwiftUI minimum size")
+        print("Passed: title-bar geometry, bounded settings memory, and SwiftUI minimum size")
     }
 }

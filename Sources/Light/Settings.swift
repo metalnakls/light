@@ -15,7 +15,7 @@ struct LightSettings: Scene {
                     NSApp.setActivationPolicy(.accessory)
                 }
         }
-        .defaultSize(SettingsView.defaultSize)
+        .defaultSize(width: SettingsView.width, height: 548)
         .windowToolbarStyle(.unified(showsTitle: false))
         .windowResizability(.contentMinSize)
     }
@@ -33,8 +33,7 @@ struct LightSettings: Scene {
 }
 
 struct SettingsView: View {
-    static let defaultSize = CGSize(width: 700, height: 540)
-    static let minimumSize = CGSize(width: 620, height: 460)
+    static let width: CGFloat = 440
 
     @ObservedObject private var login = LoginItem.shared
     @ObservedObject private var hotkeys = Hotkeys.shared
@@ -52,27 +51,10 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .settingsMargins()
         .softScrollEdges()
         .navigationTitle("Light")
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                HStack(spacing: 6) {
-                    Text("Light").font(.headline)
-                    Circle().fill(Color(nsColor: .systemYellow))
-                        .frame(width: 8, height: 8)
-                        .accessibilityHidden(true)
-                }
-                .accessibilityAddTraits(.isHeader)
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Toggle("Launch at Login", isOn: Binding(get: { login.enabled }, set: login.setEnabled))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-            }
-        }
-        .frame(minWidth: Self.minimumSize.width, idealWidth: Self.defaultSize.width, maxWidth: .infinity,
-               minHeight: Self.minimumSize.height, idealHeight: Self.defaultSize.height, maxHeight: .infinity)
+        .background(SettingsTitleBar())
+        .frame(width: Self.width)
     }
 
     @ViewBuilder private var loginFeedback: some View {
@@ -123,6 +105,152 @@ struct SettingsView: View {
     }
 }
 
+// The Settings scene uses a centered preferences toolbar. Install a unified
+// toolbar for the title and switch while SwiftUI continues to own the window.
+private struct SettingsTitleBar: NSViewRepresentable {
+    func makeNSView(context: Context) -> Attachment { Attachment() }
+    func updateNSView(_ view: Attachment, context: Context) { view.scheduleSizing() }
+
+    final class Attachment: NSView, NSToolbarDelegate {
+        private static let titleID = NSToolbarItem.Identifier("light-title")
+        private static let loginID = NSToolbarItem.Identifier("launch-at-login")
+        private let toolbar = NSToolbar(identifier: "light-settings")
+        // Room for the first section heading and roughly two rows.
+        private static let minimumVisibleHeight: CGFloat = 144
+        private weak var document: NSView?
+        private var sizeObservations: [NSKeyValueObservation] = []
+        private var fittedHeight: CGFloat?
+        private var sizingScheduled = false
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if let window, window !== newWindow {
+                sizeObservations = []
+                if let document {
+                    NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: document)
+                }
+                document = nil
+                fittedHeight = nil
+                if window.toolbar === toolbar { window.toolbar = nil }
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, window.toolbar !== toolbar else { return }
+            toolbar.displayMode = .iconOnly
+            if #available(macOS 15, *) { toolbar.allowsDisplayModeCustomization = false }
+            toolbar.delegate = self
+            window.toolbar = toolbar
+            window.toolbarStyle = .unified
+            window.titleVisibility = .hidden
+            // SwiftUI may write its own constraints when restoring or laying out the scene.
+            sizeObservations = [\NSWindow.contentMinSize, \.contentMaxSize].map { keyPath in
+                window.observe(keyPath) { [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.scheduleSizing() }
+                }
+            }
+            scheduleSizing()
+        }
+
+        override func layout() {
+            super.layout()
+            scheduleSizing()
+        }
+
+        @objc func scheduleSizing() {
+            guard window != nil, !sizingScheduled else { return }
+            sizingScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.sizingScheduled = false
+                self.fitWindow()
+            }
+        }
+
+        private func fitWindow() {
+            guard let window else { return }
+            if document == nil, let content = window.contentView,
+               let document = scrollView(in: content)?.documentView {
+                self.document = document
+                document.postsFrameChangedNotifications = true
+                NotificationCenter.default.addObserver(self, selector: #selector(documentResized(_:)),
+                    name: NSView.frameDidChangeNotification, object: document)
+            }
+            guard let document, document.frame.height > 0 else { return }
+
+            let frame = window.frame
+            let chrome = frame.height - window.contentLayoutRect.height
+            let minimum = CGSize(width: SettingsView.width, height: ceil(Self.minimumVisibleHeight + chrome))
+            let maximum = CGSize(width: SettingsView.width, height: max(minimum.height, ceil(document.frame.height + chrome)))
+            let wasFitted = fittedHeight.map { frame.height >= $0 } ?? true
+            let height = wasFitted ? maximum.height : min(max(frame.height, minimum.height), maximum.height)
+            fittedHeight = maximum.height
+
+            let contentMinimum = window.contentRect(forFrameRect: CGRect(origin: .zero, size: minimum)).size
+            let contentMaximum = window.contentRect(forFrameRect: CGRect(origin: .zero, size: maximum)).size
+            if window.contentMinSize != contentMinimum { window.contentMinSize = contentMinimum }
+            if window.contentMaxSize != contentMaximum { window.contentMaxSize = contentMaximum }
+            if frame.width != maximum.width || frame.height != height {
+                window.setFrame(CGRect(x: frame.midX - maximum.width / 2, y: frame.maxY - height,
+                                       width: maximum.width, height: height), display: false)
+            }
+        }
+
+        @objc private func documentResized(_ notification: Notification) { scheduleSizing() }
+
+        private func scrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            return view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
+        }
+
+        func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+            [Self.titleID, .flexibleSpace, Self.loginID, .space]
+        }
+
+        func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+            toolbarDefaultItemIdentifiers(toolbar)
+        }
+
+        func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                     willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            switch identifier {
+            case Self.titleID:
+                item.label = "Light"
+                item.isNavigational = true
+                item.view = NSHostingView(rootView: HStack {
+                    Text("Light").font(.headline)
+                    Image(systemName: "circle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(Color(nsColor: .systemYellow))
+                        .accessibilityHidden(true)
+                }
+                .accessibilityAddTraits(.isHeader))
+            case Self.loginID:
+                item.label = "Launch at Login"
+                item.view = NSHostingView(rootView: LaunchAtLoginSwitch())
+            default:
+                return nil
+            }
+            item.isBordered = false
+            return item
+        }
+    }
+}
+
+private struct LaunchAtLoginSwitch: View {
+    @ObservedObject private var login = LoginItem.shared
+
+    var body: some View {
+        Toggle("Launch at Login", isOn: Binding(get: { login.enabled }, set: login.setEnabled))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .labelsHidden()
+            .help("Launch at Login")
+    }
+}
+
 private extension View {
     @ViewBuilder func resizableSettingsWindow() -> some View {
         if #available(macOS 15.0, *) {
@@ -134,8 +262,5 @@ private extension View {
 
     @ViewBuilder func softScrollEdges() -> some View {
         if #available(macOS 26, *) { scrollEdgeEffectStyle(.soft, for: .all) } else { self }
-    }
-    @ViewBuilder func settingsMargins() -> some View {
-        if #available(macOS 14, *) { contentMargins(.top, 8, for: .scrollContent) } else { self }
     }
 }
