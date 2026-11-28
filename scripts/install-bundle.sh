@@ -77,4 +77,4 @@ else
 fi
 codesign --verify --deep --strict "$DEST"
 INSTALLED=yes
-echo "Installed $DEST. Open it to choose your VPN profile."
+echo "Installed $DEST."
